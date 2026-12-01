@@ -112,7 +112,7 @@ function go(v) {
 function setBadges() {
   const move = S.people.filter(p => ['drafted', 'owe', 'due'].includes(pState(p))).length;
   $('b-today').textContent = (move + S.inbound.filter(reachDue).length + tasksDueCount()) || '';
-  $('b-tasks').textContent = S.tasks.filter(t => t.status === 'todo').length || '';
+  $('b-tasks').textContent = inbox().length || '';
   $('b-follow').textContent = S.people.filter(p => ['drafted', 'owe', 'due', 'wait', 'scheduled'].includes(pState(p))).length || '';
   $('b-inbound').textContent = S.inbound.filter(c => c.status === 'new').length || '';
   $('b-people').textContent = S.people.filter(p => !p.unmet).length;
@@ -159,8 +159,9 @@ function vToday() {
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const bits = [];
-  const tNow = tasksDueCount();
-  if (tNow) bits.push(`${tNow} task${tNow === 1 ? '' : 's'} due`);
+  const tInbox = inbox().length, tDue = tasksDueCount() - tInbox;
+  if (tDue) bits.push(`${tDue} task${tDue === 1 ? '' : 's'} due or to check on`);
+  if (tInbox) bits.push(`${tInbox} in your task Inbox`);
   if (due.length) bits.push(`${due.length} follow-up${due.length === 1 ? '' : 's'} due`);
   if (owe.length) bits.push(`${owe.length} waiting on your reply`);
   if (drafted.length) bits.push(`${drafted.length} drafted but not sent`);
@@ -499,7 +500,7 @@ function renderDrawer() {
       <div class="actions"><button class="btn" data-note="${esc(c.id)}">Open in Obsidian</button>${c.website ? `<button class="btn ghost" data-url="${esc(c.website)}">Website</button>` : ''}</div>
     </div></aside></div>`;
 }
-function closeLayer() { $('layer').innerHTML = ''; openDrawer = null; drawerEdit = false; openTask = null; taskDirty = false; }
+function closeLayer() { $('layer').innerHTML = ''; openDrawer = null; drawerEdit = false; openTask = null; taskDirty = false; triage = null; }
 
 // ---------- quick add ----------
 let qa = { mode: 'company' };

@@ -28,9 +28,27 @@ function updateBadge() {
     const s = actions.snapshot();
     const n = s.people.filter(p => (s.drafts[p.id] && !(p.next > s.today)) || p.owe || (p.next && p.next <= s.today)).length
       + s.inbound.filter(c => c.reach_out_on && c.reach_out_on <= s.today && c.status !== 'reached-out').length
-      + s.tasks.filter(t => (t.status === 'todo' && t.due && t.due <= s.today) || (t.status === 'waiting' && t.check_back && t.check_back <= s.today)).length;
+      + s.tasks.filter(t => t.status === 'inbox' || (t.status === 'todo' && t.due && t.due <= s.today) || (t.status === 'waiting' && t.check_back && t.check_back <= s.today)).length;
     app.dock.setBadge(n ? String(n) : '');
   } catch (_) { /* vault mid-write */ }
+}
+
+// Apple Reminders: import the Inbox list in the background (a read can take ~30s).
+const REMINDERS_EVERY_MS = 10 * 60 * 1000;
+let remindersBusy = null, remindersTimer = null;
+function syncReminders() {
+  if (!actions) return Promise.resolve(null);
+  if (remindersBusy) return remindersBusy;
+  remindersBusy = actions.importReminders()
+    .catch(e => { actions.remindersFailed(e); throw e; })
+    .finally(() => { remindersBusy = null; });
+  return remindersBusy;
+}
+function startReminders() {
+  clearInterval(remindersTimer);
+  if (process.env.BRAIN_DESK_SHOTS || process.env.BRAIN_DESK_NO_REMINDERS) return;
+  setTimeout(() => syncReminders().catch(() => {}), 5000);
+  remindersTimer = setInterval(() => syncReminders().catch(() => {}), REMINDERS_EVERY_MS);
 }
 
 async function connect(vaultPath) {
@@ -41,6 +59,8 @@ async function connect(vaultPath) {
   gitQueue.on('status', st => send('git', st));
   store = store || new Store(path.join(app.getPath('userData'), 'state.json'));
   actions = new Actions({ vaultRoot: vaultPath, store, gitQueue, onChange: changed, autoEnrich: !process.env.BRAIN_DESK_SHOTS });
+  // Test runs never touch the real Reminders app.
+  if (process.env.BRAIN_DESK_SHOTS || process.env.BRAIN_DESK_NO_REMINDERS) actions.completeReminder = async () => 0;
   if (watcher) watcher.close();
   try {
     watcher = fs.watch(vaultPath, { recursive: true }, (_e, f) => {
@@ -49,6 +69,7 @@ async function connect(vaultPath) {
   } catch (_) { /* watching is a convenience */ }
   writeConfig({ ...readConfig(), vaultPath });
   updateBadge();
+  startReminders();
   return { vaultPath, git: gitCheck };
 }
 
@@ -72,7 +93,7 @@ function openExternal(url) {
 // Actions the window may call. Anything else is refused.
 const ALLOWED = ['draft', 'saveDraft', 'discardDraft', 'logSent', 'logReply', 'snooze', 'setNext', 'closeOut', 'setupOutreach',
   'addPerson', 'addInbound', 'setInboundStatus', 'setDealSheet', 'setReachOut', 'editInbound', 'enrich', 'meet', 'addTouch', 'startOutreach',
-  'addTask', 'updateTask', 'deleteTask', 'addProject', 'updateProject'];
+  'addTask', 'updateTask', 'deleteTask', 'setFocusOrder', 'addProject', 'updateProject', 'logProject'];
 
 ipcMain.handle('init', async () => {
   const cfg = readConfig();
@@ -95,6 +116,7 @@ ipcMain.handle('act', async (_e, name, ...args) => {
   if (!ALLOWED.includes(name)) throw new Error('Unknown action ' + name);
   return actions[name](...args);
 });
+ipcMain.handle('sync-reminders', () => syncReminders());
 ipcMain.handle('copy', (_e, text) => { clipboard.writeText(String(text)); return true; });
 ipcMain.handle('open', (_e, url) => openExternal(url));
 ipcMain.handle('open-note', (_e, rel) => {

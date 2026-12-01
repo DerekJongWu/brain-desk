@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('api', {
   revealExtension: () => ipcRenderer.invoke('reveal-extension'),
   loginItem: on => ipcRenderer.invoke('login-item', on),
   gitStatus: () => ipcRenderer.invoke('git-status'),
+  syncReminders: () => ipcRenderer.invoke('sync-reminders'),
   onChanged: fn => ipcRenderer.on('changed', () => fn()),
   onGit: fn => ipcRenderer.on('git', (_e, s) => fn(s)),
 });
