@@ -37,10 +37,14 @@ also drop any 1024×1024 PNG with transparent corners straight into
 
 - **Today**: follow-ups due, people waiting on your reply, drafts you haven't
   sent, new inbound, and recent activity.
-- **Follow-ups**: a person's outreach log, next nudge and cadence.
-  **Draft** asks Claude, using your Claude Code login and the `derek-voice`
-  skill, so no API key is needed. **Copy & open LinkedIn** saves the message as
-  *Drafted, not sent*. Confirm with the Chrome button once you've sent it.
+- **Follow-ups**: a person's outreach log, cadence, and **one date**: when you
+  next need to act (`next_follow_up`). Change it with the date picker or the
+  Tomorrow/1w/2w/1m/3m shortcuts on their card. **Draft** asks Claude, using your
+  Claude Code login and the `derek-voice` skill, so no API key is needed.
+  **Copy & open LinkedIn** saves the message as *Drafted, not sent* and brings
+  the date back to today. To hold a draft for later, pick a later date on the
+  card: it shows as *Draft ready* under Waiting and moves to *Your move* on that
+  day. **Log as sent** records it and sets the next nudge from the cadence.
 - **Inbound**: a drag-and-drop board (New → Pursuing → Reached out → No reply,
   plus a collapsed Passed column). Passing on a company moves its note to
   `Inbound/Passed/` (the graveyard), and un-passing moves it back. Passed notes still
@@ -48,7 +52,9 @@ also drop any 1024×1024 PNG with transparent corners straight into
   plus a drawer per company for status, deal sheet, touches, and
   *Start outreach* to the founder. **Reach out on** sets a date for a company
   you're tracking for later (`reach_out_on`). It shows on Today once the date
-  arrives, and clears when the company moves to *Reached out*.
+  arrives, and clears when the company moves to *Reached out*. Once outreach to
+  someone there starts, the date carries over to that person and the company's
+  copy clears; from then on the drawer's date edits the person's date.
 - **Deal sheet**: companies queued for the next sheet (`deal_sheet: yes`), from
   both Inbound and Companies. They're grouped into live deals (raising) and
   market intel, and missing descriptions are flagged. Add a company from the
@@ -75,7 +81,7 @@ One-time setup: go to `chrome://extensions`, turn on **Developer mode**, click
 - **On the LinkedIn profile of someone new**: **I want to reach out** creates
   their People page (follow-up due today) and adds their company to Inbound as
   *Pursuing*, or adds them to the team if the company is already in Inbound.
-  It then opens the draft tab. **Already messaged** logs a message you've
+  It then opens the draft tab, unless you picked a later **Reach out on** date. **Already messaged** logs a message you've
   already sent instead.
 - **The company box** suggests companies from your vault as you type. It shows
   what it matched (or *Did you mean …?* for a near-miss), so a typo can't
@@ -87,10 +93,9 @@ One-time setup: go to `chrome://extensions`, turn on **Developer mode**, click
   logging:
   - **Draft**: Claude drafts in your voice. **Copy & save draft** keeps it as
     *Drafted, not sent*.
-  - **Mark as sent**: once you've sent it, this logs it and sets the next
-    nudge. The company moves to *Reached out*.
-  - **I sent one** / **They replied**: log a message written straight in
-    LinkedIn, or log their reply.
+  - **Log as sent**: logs the draft (or a message written straight in
+    LinkedIn) and sets the next nudge. The company moves to *Reached out*.
+  - **They replied**: log their reply.
 - **On a company website or a LinkedIn company page**, it adds the company to
   Inbound as *New* or *Pursuing* (want to reach out). LinkedIn company pages
   default to Pursuing, and the website is read from the page. If the company is

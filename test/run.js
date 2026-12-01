@@ -123,6 +123,39 @@ const hook = file => {
   A.setInboundStatus(later.id, 'reached-out');
   assert.equal(A.vault.load().inbound.find(x => x.id === later.id).reach_out_on, '', 'cleared on reached-out');
 
+  // one date per person: setNext, a draft held for later, and drafting again brings it back to today
+  const hold = A.addPerson({ name: 'Harper Hold', company: 'Hold Co', category: 'founder' });
+  assert.equal(A.person(hold.id).next, T);
+  A.saveDraft(hold.id, { text: 'Hi Harper' });
+  assert.throws(() => A.setNext(hold.id, 'soon'));
+  A.setNext(hold.id, addDays(T, 20));
+  assert.equal(A.person(hold.id).next, addDays(T, 20)); assert(A.store.data.drafts[hold.id], 'draft kept when held');
+  assert.equal(A.lookup({ url: 'https://www.linkedin.com/in/nobody-xyz/', name: 'Harper Hold' }).person.scheduled, true);
+  A.saveDraft(hold.id, { text: 'Hi Harper, edited' });
+  assert.equal(A.person(hold.id).next, T, 'saving a draft means acting now');
+  touched.add(hold.id);
+
+  // picking the first date when adding someone
+  const pick = A.addPerson({ name: 'Pia Later', company: 'Pick Co', category: 'founder', next: '2027-04-01' });
+  assert.equal(A.person(pick.id).next, '2027-04-01');
+  assert.throws(() => A.addPerson({ name: 'Bad Date', company: 'Bad Co', category: 'founder', next: 'april' }));
+  touched.add(pick.id);
+
+  // the company's reach_out_on carries over to the founder, and the company's copy clears
+  const carry = A.addInbound({ name: 'Carry Co', how: 'Outbound', note: 'later', reach_out_on: '2027-05-01' });
+  const co3 = A.startOutreach(carry.id, { role: 'CEO', name: 'Cara Carry', linkedin: '', email: 'cara@carry.example' });
+  assert.equal(A.person(co3.id).next, '2027-05-01');
+  assert.equal(A.vault.load().inbound.find(x => x.id === carry.id).reach_out_on, '');
+  const carry2 = A.addInbound({ name: 'Carry Two', how: 'Outbound', note: 'later', reach_out_on: '2027-07-01' });
+  const cp = A.addPerson({ name: 'Cole Two', company: 'Carry Two', category: 'founder' });
+  assert.equal(cp.id, carry2.id); assert.equal(A.person(cp.id).next, '2027-07-01');
+  assert.equal(A.vault.load().inbound.find(x => x.id === carry2.id).reach_out_on, '');
+  // setNext also takes over a leftover company date
+  A.vault.updateInbound(carry2.id, { reach_out_on: '2027-08-01' });
+  A.setNext(cp.id, '2027-09-01');
+  assert.equal(A.vault.load().inbound.find(x => x.id === carry2.id).reach_out_on, '');
+  touched.add(carry.id); touched.add(carry2.id);
+
   // hand edits from the drawer
   const ed = A.addInbound({ name: 'Edit Me Co', note: 'x' });
   const theme = A.vault.knownThemes()[0];

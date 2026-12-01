@@ -90,6 +90,7 @@ function head(p) {
 }
 function statusLine(p) {
   if (p.state === 'owe') return 'They replied · your move';
+  if (p.state === 'waiting' && !p.lastOut) return p.due ? 'Reach out today' : `Reach out ${fmt(p.next)}`;
   if (p.state === 'waiting') return p.due ? `Follow-up due ${fmt(p.next)}` : `Waiting on them · nudge ${fmt(p.next)}`;
   return p.lastOut ? `Last message ${fmt(p.lastOut)}` : 'Not contacted yet';
 }
@@ -106,10 +107,10 @@ function personView({ person: p, draft }, page, flash) {
 function pendingView(p, draft, page, flash) {
   main.innerHTML = `${head(p)}
     ${flash ? `<div class="ok">${esc(flash)}</div>` : ''}
-    <div class="draft"><b>Draft, not sent yet · ${esc(fmt(draft.createdAt))}</b>${esc(draft.text)}</div>
+    <div class="draft"><b>${p.scheduled ? `Draft ready · held until ${esc(fmt(p.next))}` : `Draft, not sent yet · ${esc(fmt(draft.createdAt))}`}</b>${esc(draft.text)}</div>
     <div class="two"><button id="copy">Copy again</button><button id="edit">Edit or redraft</button></div>
-    <label>Follow up again in<select id="days">${dayOpts(draft.cadence)}</select></label>
-    <button class="li" id="sent">Mark as sent</button>
+    <label>Nudge again in<select id="days">${dayOpts(draft.cadence || p.cadence || 7)}</select></label>
+    <button class="li" id="sent">Log as sent</button>
     <button class="link" id="other">I sent something different</button>`;
   $('copy').onclick = async e => { await navigator.clipboard.writeText(draft.text); e.target.textContent = 'Copied'; };
   $('edit').onclick = () => personTabs(p, page, 'draft', '', draft);
@@ -123,14 +124,14 @@ function pendingView(p, draft, page, flash) {
 function personTabs(p, page, tab, flash, draft) {
   main.innerHTML = `${head(p)}<div class="muted">${esc(statusLine(p))}</div>
     ${flash ? `<div class="ok">${esc(flash)}</div>` : ''}
-    <div class="seg"><button data-tab="draft">Draft</button><button data-tab="sent">I sent one</button><button data-tab="reply">They replied</button></div>
+    <div class="seg"><button data-tab="draft">Draft</button><button data-tab="sent">Log as sent</button><button data-tab="reply">They replied</button></div>
     <div id="form"></div>`;
   const render = t => {
     main.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === t));
     if (t === 'draft') return composer(p, page, draft);
     if (t === 'sent') {
       $('form').innerHTML = `<label>What you sent (one line)<textarea id="note" placeholder="e.g. Following up on the deck"></textarea></label>
-        <label>Follow up again in<select id="days">${dayOpts(p.cadence || 7)}</select></label><button class="li" id="go">Log message</button>`;
+        <label>Nudge again in<select id="days">${dayOpts(p.cadence || 7)}</select></label><button class="li" id="go">Log as sent</button>`;
       $('go').onclick = e => busy(e.target, async () => {
         if (!$('note').value.trim()) throw new Error('Add a line about what you sent.');
         const r = await post('/log-person', { id: p.id, note: $('note').value.trim(), days: Number($('days').value), linkedin: liField(p, page) });
@@ -156,7 +157,6 @@ function composer(p, page, draft) {
     <div class="two-btn"><input id="ins" placeholder="Steer it (optional): e.g. mention their seed"><button class="primary" id="gen">✦ ${esc(KIND_LABEL[p.draftKind] || 'Draft')}</button></div>
     <textarea id="text" class="big-text" placeholder="Claude writes it here in your voice, or type your own."></textarea>
     <div id="hint" class="muted"></div>
-    <label>Follow up in<select id="days">${dayOpts((draft && draft.cadence) || p.cadence || 7)}</select></label>
     <button class="li" id="copy">Copy & save draft</button>`;
   if (draft) $('text').value = draft.text;
   $('gen').onclick = async e => {
@@ -164,7 +164,7 @@ function composer(p, page, draft) {
     btn.disabled = true; btn.textContent = 'Drafting…';
     $('hint').textContent = 'Usually about 10 seconds. It\'s saved as a draft when done, so you can close this.';
     try {
-      const r = await post('/draft', { id: p.id, instructions: $('ins').value.trim(), days: Number($('days').value) });
+      const r = await post('/draft', { id: p.id, instructions: $('ins').value.trim() });
       $('text').value = r.text;
       $('hint').textContent = 'Edit it if you like, then copy.';
     } catch (err) { $('hint').innerHTML = `<span class="err">${esc(err.message)}</span>`; }
@@ -174,8 +174,8 @@ function composer(p, page, draft) {
     const text = $('text').value.trim();
     if (!text) throw new Error('Draft something first.');
     await navigator.clipboard.writeText(text);
-    const r = await post('/save-draft', { id: p.id, text, days: Number($('days').value) });
-    pendingView(p, r.draft, page, 'Copied. Paste it into LinkedIn and send it, then come back and click Mark as sent.');
+    const r = await post('/save-draft', { id: p.id, text });
+    pendingView({ ...p, scheduled: false }, r.draft, page, 'Copied. Paste it into LinkedIn and send it, then come back and click Log as sent.');
   });
   (draft ? $('text') : $('ins')).focus();
 }
@@ -214,7 +214,8 @@ function newPersonView({ guess, company, companies = [] }, page, mode = 'reach')
     <label>Role<input id="role" value="${esc(guess.role)}"></label>
     ${mode === 'sent' ? '<label>What you sent (one line)<textarea id="note" placeholder="e.g. Cold intro re: their launch, asked for 20 min"></textarea></label>' : ''}
     <div class="two"><label>Category<select id="cat">${CATS.map(([k, l]) => `<option value="${k}" ${k === cat ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    <label>Follow up every<select id="days">${dayOpts(7)}</select></label></div>
+    ${mode === 'sent' ? `<label>Nudge again in<select id="days">${dayOpts(7)}</select></label>` : '<span></span>'}</div>
+    ${mode === 'reach' ? reachField('', 'Reach out on (blank = today)') : ''}
     <div id="coLine"></div>
     <button class="li" id="go">${mode === 'reach' ? 'Add & draft a message' : 'Log message'}</button>`;
   main.querySelectorAll('[data-mode]').forEach(b => { b.onclick = () => newPersonView({ guess: { ...guess, name: v('name'), company: v('co'), role: v('role') }, company, companies }, page, b.dataset.mode); });
@@ -239,7 +240,7 @@ function newPersonView({ guess, company, companies = [] }, page, mode = 'reach')
   $('name').addEventListener('input', coLine);
   $('co').addEventListener('input', coLine); $('cat').addEventListener('change', coLine); coLine();
   const body = () => ({ name: v('name'), role: v('role'), company: v('co'), linkedin: guess.linkedin || page.profileUrl || page.url,
-    category: $('cat').value, days: Number($('days').value), met: !!($('met') && $('met').checked) });
+    category: $('cat').value, days: $('days') ? Number($('days').value) : 7, next: v('reach'), met: !!($('met') && $('met').checked) });
   $('go').onclick = e => busy(e.target, async () => {
     if (!v('name')) throw new Error('Add their name.');
     if (mode === 'sent') {
@@ -248,10 +249,12 @@ function newPersonView({ guess, company, companies = [] }, page, mode = 'reach')
       return done('Logged', `${r.where ? 'Tracked on ' + r.where : 'People page added'} · next nudge ${fmt(r.next)}`);
     }
     const r = await post('/add-prospect', body());
+    if (v('reach') && v('reach') > isoIn(0)) return done('Added', `${r.where ? 'Tracked on ' + r.where : 'People page added'} · reach out ${fmt(v('reach'))}`);
     const info = await post('/lookup', { url: guess.linkedin || page.profileUrl || page.url, name: v('name') });
     if (info.kind !== 'person') return done('Added', v('name'));
     personTabs(info.person, page, 'draft', r.where ? `Tracking on ${r.where}${r.inbound ? ' (Inbound · ' + (STATUS_TXT[r.inbound.status] || r.inbound.status) + ')' : ''}.` : 'People page added.');
   });
+  wireReach();
   (mode === 'sent' ? $('note') : $('go')).focus();
 }
 
@@ -260,8 +263,8 @@ const STATUS_OPTS = [['new', 'New (just track it)'], ['pursuing', 'Pursuing (wan
 // [value sent to the app, label]. Default is "Found it myself": using the button means you found the company.
 const HOWS = [['Outbound', 'Found it myself'], ['Email', 'Emailed to me'], ['Text', 'Texted to me'], ['Intro', 'Intro'], ['Event', 'Met at an event'], ['Told to track', 'Told to track']];
 const isoIn = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
-function reachField(val) {
-  return `<label>Reach out on (optional)<div class="two-btn" style="grid-template-columns:1fr auto auto auto"><input type="date" id="reach" value="${esc(val || '')}">${[['1m', 30], ['3m', 91], ['6m', 182]].map(([l, n]) => `<button type="button" data-in="${isoIn(n)}">${l}</button>`).join('')}</div></label>`;
+function reachField(val, label = 'Reach out on (optional)') {
+  return `<label>${label}<div class="two-btn" style="grid-template-columns:1fr auto auto auto"><input type="date" id="reach" value="${esc(val || '')}">${[['1m', 30], ['3m', 91], ['6m', 182]].map(([l, n]) => `<button type="button" data-in="${isoIn(n)}">${l}</button>`).join('')}</div></label>`;
 }
 function wireReach() { main.querySelectorAll('[data-in]').forEach(b => { b.onclick = () => { $('reach').value = b.dataset.in; }; }); }
 const isLiCompany = page => /linkedin\.com\/company\//i.test(page.url);
