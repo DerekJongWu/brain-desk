@@ -27,7 +27,8 @@ function updateBadge() {
   try {
     const s = actions.snapshot();
     const n = s.people.filter(p => (s.drafts[p.id] && !(p.next > s.today)) || p.owe || (p.next && p.next <= s.today)).length
-      + s.inbound.filter(c => c.reach_out_on && c.reach_out_on <= s.today && c.status !== 'reached-out').length;
+      + s.inbound.filter(c => c.reach_out_on && c.reach_out_on <= s.today && c.status !== 'reached-out').length
+      + s.tasks.filter(t => (t.status === 'todo' && t.due && t.due <= s.today) || (t.status === 'waiting' && t.check_back && t.check_back <= s.today)).length;
     app.dock.setBadge(n ? String(n) : '');
   } catch (_) { /* vault mid-write */ }
 }
@@ -43,7 +44,7 @@ async function connect(vaultPath) {
   if (watcher) watcher.close();
   try {
     watcher = fs.watch(vaultPath, { recursive: true }, (_e, f) => {
-      if (f && /^(People|Inbound|Companies)\/.*\.md$/.test(f)) changed();
+      if (f && /^(People|Inbound|Companies|Tasks|Projects)\/.*\.md$/.test(f)) changed();
     });
   } catch (_) { /* watching is a convenience */ }
   writeConfig({ ...readConfig(), vaultPath });
@@ -70,7 +71,8 @@ function openExternal(url) {
 
 // Actions the window may call. Anything else is refused.
 const ALLOWED = ['draft', 'saveDraft', 'discardDraft', 'logSent', 'logReply', 'snooze', 'setNext', 'closeOut', 'setupOutreach',
-  'addPerson', 'addInbound', 'setInboundStatus', 'setDealSheet', 'setReachOut', 'editInbound', 'enrich', 'meet', 'addTouch', 'startOutreach'];
+  'addPerson', 'addInbound', 'setInboundStatus', 'setDealSheet', 'setReachOut', 'editInbound', 'enrich', 'meet', 'addTouch', 'startOutreach',
+  'addTask', 'updateTask', 'deleteTask', 'addProject', 'updateProject'];
 
 ipcMain.handle('init', async () => {
   const cfg = readConfig();

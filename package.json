@@ -6,7 +6,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/run.js && node test/server.js",
+    "test": "node test/run.js && node test/tasks.js && node test/server.js",
     "icon": "electron build/render-icon.js",
     "app": "electron-builder --mac --dir && codesign --force --deep --sign - \"dist/mac-arm64/Brain Desk.app\"",
     "install-app": "npm run app && rm -rf \"/Applications/Brain Desk.app\" && ditto \"dist/mac-arm64/Brain Desk.app\" \"/Applications/Brain Desk.app\" && echo Installed to /Applications"
