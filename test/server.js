@@ -89,7 +89,9 @@ const req = (p, body, origin) => fetch(`http://127.0.0.1:${PORT}${p}`, { method:
     assert.match(fs.readFileSync(path.join(vault, nw.id), 'utf8'), /^status: pursuing$/m);
   }
   // "Already messaged" someone whose company is already in Inbound (any status): linked on its note
-  const ro = A.vault.load().inbound.find(c => c.status === 'reached-out' || c.status === 'passed');
+  // Its own company, so real outreach in the vault (one tracked contact per note) can't collide with it.
+  const roId = A.addInbound({ name: 'Linkwell Test Co', how: 'Outbound', note: 'test fixture', status: 'reached-out' }).id;
+  const ro = A.vault.load().inbound.find(c => c.id === roId);
   r = await req('/lookup', { url: 'https://www.linkedin.com/in/lee-link/', name: 'Lee Link', headline: '' }, ext);
   assert(r.j.companies.length > 50 && r.j.companies.some(c => c.name === ro.name), 'lookup lists vault companies');
   r = await req('/log-person', { name: 'Lee Link', role: 'Founder', company: ro.name, linkedin: 'https://www.linkedin.com/in/lee-link/', category: 'founder', note: 'Hi Lee', days: 7 }, ext);

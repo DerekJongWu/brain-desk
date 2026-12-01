@@ -32,7 +32,7 @@ const enrichingLocal = new Set(); // shows 'Enriching…' immediately, before th
 const T = () => S.today;
 const draftOf = p => S.drafts[p.id];
 function pState(p) {
-  if (draftOf(p)) return 'drafted';
+  if (draftOf(p)) return p.next && p.next > T() ? 'scheduled' : 'drafted'; // a draft held for a later date
   if (p.owe) return 'owe';
   if (p.next && p.next <= T()) return 'due';
   if (p.next) return 'wait';
@@ -43,20 +43,23 @@ const tracked = p => p.category || p.next || p.lastOut || p.lastIn || draftOf(p)
 function pPill(p) {
   const s = pState(p);
   if (s === 'drafted') return `<span class="pill drafted">Drafted, not sent</span>`;
+  if (s === 'scheduled') return `<span class="pill wait">Draft ready · ${fmt(p.next)}</span>`;
   if (s === 'owe') return `<span class="pill owe">${p.lastIn === T() ? 'Replied today' : 'Replied ' + fmt(p.lastIn)}</span>`;
   if (s === 'due') {
     if (!p.lastOut) return `<span class="pill due">Reach out</span>`;
     const d = diff(T(), p.next);
     return `<span class="pill due">${d === 0 ? 'Due today' : d + 'd overdue'}</span>`;
   }
-  if (s === 'wait') return `<span class="pill wait">Nudge ${fmt(p.next)}</span>`;
+  if (s === 'wait') return `<span class="pill wait">${p.lastOut ? 'Nudge' : 'Reach out'} ${fmt(p.next)}</span>`;
   if (s === 'closed') return `<span class="pill grey">No follow-up</span>`;
   return `<span class="pill grey">Not tracking</span>`;
 }
 const stat = (v, k, c, to) => `<button class="stat" data-go="${to}"><span class="v">${v}</span><span class="k"><i style="background:${c}"></i>${k}</span></button>`;
 const statusPill = s => `<span class="pill ${esc(s)}">${esc(STATUS_LABEL[s] || s)}</span>`;
-// a company Derek wants to reach out to on a set date (cleared once it's reached out)
-const reachSet = c => c.reach_out_on && c.status !== 'reached-out';
+// the person whose outreach this company's date now belongs to (their date replaces reach_out_on)
+const contactFor = c => S.people.find(p => tracked(p) && (p.unmet ? p.id === c.id : linkedInbound(p)?.id === c.id));
+// a company Derek wants to reach out to on a set date (cleared once it's reached out, or handed to a person)
+const reachSet = c => c.reach_out_on && c.status !== 'reached-out' && !contactFor(c);
 const reachDue = c => reachSet(c) && c.reach_out_on <= T();
 function reachPill(c) {
   if (!reachSet(c)) return '';
@@ -109,7 +112,7 @@ function go(v) {
 function setBadges() {
   const move = S.people.filter(p => ['drafted', 'owe', 'due'].includes(pState(p))).length;
   $('b-today').textContent = (move + S.inbound.filter(reachDue).length) || '';
-  $('b-follow').textContent = S.people.filter(p => ['drafted', 'owe', 'due', 'wait'].includes(pState(p))).length || '';
+  $('b-follow').textContent = S.people.filter(p => ['drafted', 'owe', 'due', 'wait', 'scheduled'].includes(pState(p))).length || '';
   $('b-inbound').textContent = S.inbound.filter(c => c.status === 'new').length || '';
   $('b-people').textContent = S.people.filter(p => !p.unmet).length;
   $('b-sheet').textContent = sheetRecs().filter(c => c.deal_sheet === 'yes').length || '';
@@ -199,10 +202,11 @@ function vFollow() {
   const groups = {
     move: [['Drafted, not sent', list.filter(p => pState(p) === 'drafted')], ['They replied · your move', list.filter(p => pState(p) === 'owe')],
       ['Due or overdue', list.filter(p => pState(p) === 'due').sort((a, b) => a.next.localeCompare(b.next))]].filter(g => g[1].length),
-    wait: [['Waiting on them · by next nudge', list.filter(p => pState(p) === 'wait').sort((a, b) => a.next.localeCompare(b.next))]],
+    wait: [['Draft ready · held until its date', list.filter(p => pState(p) === 'scheduled').sort((a, b) => a.next.localeCompare(b.next))],
+      ['Waiting on them · by next nudge', list.filter(p => pState(p) === 'wait').sort((a, b) => a.next.localeCompare(b.next))]].filter((g, i) => i || g[1].length),
     all: Object.keys(CATS).map(c => [CATS[c], list.filter(p => (p.category || 'other') === c)]).filter(g => g[1].length),
   }[fTab];
-  const n = { move: list.filter(p => ['drafted', 'owe', 'due'].includes(pState(p))).length, wait: list.filter(p => pState(p) === 'wait').length, all: list.length };
+  const n = { move: list.filter(p => ['drafted', 'owe', 'due'].includes(pState(p))).length, wait: list.filter(p => ['wait', 'scheduled'].includes(pState(p))).length, all: list.length };
   let p = fSel && byId(fSel);
   if (!p) { const first = groups.flatMap(g => g[1])[0]; p = first || null; fSel = p ? p.id : null; }
   return `<div class="split">
@@ -239,30 +243,26 @@ function detail(p) {
       ${ui.err ? `<div class="ask err">${esc(ui.err)}</div>` : ''}
       <textarea id="draftBox" placeholder="Write it here, or have Claude draft it.">${esc(ui.text)}</textarea>
       <div class="composer-f">
-        <label class="small">Follow up again in <select class="sel" id="cad">${cadOpts(p.cadence || 7)}</select></label>
-        <div class="actions"><button class="btn ghost sm" data-act="cancel">Cancel</button><button class="btn sm" data-act="sent-now" title="Log it as sent without opening anything">Already sent, log it</button><button class="btn sm ${isLi ? 'li' : 'primary'}" data-act="send">${isLi ? 'Copy & open LinkedIn' : 'Copy & open email'}</button></div>
+        <span class="small">Nudge again ${p.cadence || 7} days after sending</span>
+        <div class="actions"><button class="btn ghost sm" data-act="cancel">Cancel</button><button class="btn sm" data-act="sent-now" title="Already sent it: log it without opening anything">Log as sent</button><button class="btn sm ${isLi ? 'li' : 'primary'}" data-act="send">${isLi ? 'Copy & open LinkedIn' : 'Copy & open email'}</button></div>
       </div></div>`;
-  } else if (ui.mode === 'snooze') {
-    work = `<div class="inline"><span class="small">Next follow-up</span>${[3, 7, 14, 30].map(n => `<button class="btn sm" data-snooze="${n}">+${n}d · ${fmt(addDays(T(), n))}</button>`).join('')}<button class="btn sm ghost" data-act="cancel">Cancel</button></div>`;
   } else if (d) {
     work = `<div class="composer pending">
-      <div class="composer-h"><b>Drafted ${fmt(d.createdAt)}, not sent yet</b><span class="small">${isLi ? 'Click the Chrome button on their profile after you send it' : 'Mark it sent once it goes out'}</span></div>
+      <div class="composer-h"><b>${s === 'scheduled' ? `Draft ready, held until ${fmt(p.next)}` : `Drafted ${fmt(d.createdAt)}, not sent yet`}</b><span class="small">${s === 'scheduled' ? 'Change the date below; it moves to "your move" that day' : isLi ? 'Click the Chrome button on their profile after you send it' : 'Log it as sent once it goes out'}</span></div>
       <textarea id="pendingBox">${esc(d.text)}</textarea>
-      <div class="composer-f"><span class="small">Next nudge ${d.cadence} days after sending</span>
-        <div class="actions"><button class="btn ghost sm" data-act="discard">Discard</button><button class="btn sm" data-act="reopen">${isLi ? 'Copy & open LinkedIn' : 'Copy & open email'}</button><button class="btn sm primary" data-act="mark-sent">Mark as sent</button></div>
+      <div class="composer-f"><label class="small">Nudge again in <select class="sel" id="cad">${cadOpts(d.cadence || p.cadence || 7)}</select></label>
+        <div class="actions"><button class="btn ghost sm" data-act="discard">Discard</button><button class="btn sm" data-act="reopen">${isLi ? 'Copy & open LinkedIn' : 'Copy & open email'}</button><button class="btn sm primary" data-act="mark-sent">Log as sent</button></div>
       </div></div>`;
   } else if (s === 'none') {
     work = `<div class="setupbox"><b>Start tracking ${esc(p.name.split(' ')[0])}</b>
       <div class="row">
         <select class="sel" id="su-cat">${Object.entries(CATS).map(([k, l]) => `<option value="${k}" ${(p.category || guessCat(p)) === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <select class="sel" id="su-ch"><option value="linkedin">LinkedIn</option><option value="email" ${!p.linkedin && p.email ? 'selected' : ''}>Email</option></select>
-        <label class="small">every <select class="sel" id="su-cad">${cadOpts(7)}</select></label>
         <button class="btn sm primary" data-act="setup">Start tracking</button>
-      </div><span class="small">They'll show up as "Reach out" today. Nothing is sent.</span></div>`;
+      </div><span class="small">${ib && ib.reach_out_on ? `They'll show up on ${fmt(ib.reach_out_on)}, the date set on ${esc(ib.name)}` : 'They\'ll show up as "Reach out" today; change the date after'}. Nothing is sent.</span></div>`;
   } else {
     work = `<div class="actions">
       <button class="btn primary" data-act="compose">${s === 'owe' ? 'Draft reply' : p.lastOut ? 'Draft follow-up' : 'Draft first message'}</button>
-      <button class="btn" data-act="snooze">Push back</button>
       ${p.next || s === 'owe' ? '<button class="btn ghost" data-act="close">Close out</button>' : ''}</div>`;
   }
   const dot = x => x === 'out' ? '↗' : x === 'in' ? '↙' : '•';
@@ -277,14 +277,25 @@ function detail(p) {
       <div><span>Category</span><b>${esc(CATS[p.category] || '—')}</b></div>
       <div><span>Channel</span><b>${p.channel ? (p.channel === 'email' ? 'Email' : 'LinkedIn') : '—'}</b></div>
       <div><span>Cadence</span><b>${p.cadence ? 'Every ' + p.cadence + 'd' : '—'}</b></div>
-      <div><span>Next follow-up</span><b>${p.next ? fmt(p.next) : '—'}</b></div>
     </div>
+    ${nextCtl(p, s)}
     ${work}
     <div><p class="label">Outreach log</p>
       <ul class="timeline">${p.log.slice().reverse().map(l => `<li><span class="tdot ${l.dir}">${dot(l.dir)}</span><div><div>${esc(l.text)}</div><div class="meta">${fmt(l.date)} · ${l.dir === 'note' ? 'note' : (l.dir === 'out' ? 'you' : 'them') + ' · ' + esc(l.channel)}</div></div></li>`).join('') || '<li class="small" style="display:block">Nothing logged yet.</li>'}</ul>
     </div>
     <div class="actions"><button class="btn sm ghost" data-note="${esc(p.id)}">Open in Obsidian</button>${p.linkedin ? `<button class="btn sm ghost" data-url="${esc(p.linkedin)}">LinkedIn profile</button>` : ''}${p.email ? `<span class="small mono">${esc(p.email)}</span>` : ''}</div>
   </div>`;
+}
+// The one date per person. Shortcuts count from today; a held draft waits for it.
+const SHORTCUTS = [['Tomorrow', 1], ['1w', 7], ['2w', 14], ['1m', 30], ['3m', 91]];
+function dateCtl(id, value, attr) {
+  return `<input type="date" class="in" id="${id}" value="${esc(value || '')}" min="${T()}">${SHORTCUTS.map(([l, n]) => `<button class="btn sm ghost" ${attr}="${addDays(T(), n)}" title="${fmt(addDays(T(), n))}">${l}</button>`).join('')}`;
+}
+function nextCtl(p, s) {
+  if (s === 'none' || s === 'owe') return '';
+  const label = s === 'drafted' || s === 'scheduled' ? 'Send on' : p.lastOut ? 'Next nudge' : 'Reach out on';
+  const note = s === 'drafted' ? 'Pick a later date to hold the draft until then' : !p.next ? 'No date: not following up' : '';
+  return `<div class="nextrow"><span class="label">${label}</span>${dateCtl('nextIn', p.next, 'data-next')}${note ? `<span class="small">${note}</span>` : ''}</div>`;
 }
 function guessCat(p) {
   const r = (p.role + ' ' + p.company).toLowerCase();
@@ -339,7 +350,8 @@ function wireBoard() {
   if (q) q.addEventListener('input', () => { boardQ = q.value; const pos = q.selectionStart; render(); const n = $('boardQ'); n.focus(); n.setSelectionRange(pos, pos); });
 }
 async function setReach(id, date) {
-  const c = inboundById(id);
+  const c = inboundById(id), contact = contactFor(c);
+  if (contact) { if (!date) return; await call('setNext', contact.id, date); await refresh(); return toast(`Reach out to ${contact.name} on ${fmt(date)}`); }
   await call('setReachOut', id, date);
   await refresh();
   toast(date ? `Reach out to ${c.name} on ${fmt(date)}` : 'Reach-out date cleared');
@@ -448,6 +460,7 @@ function renderDrawer() {
   if (drawerEdit && $('editForm') && $('editForm').dataset.for === c.id) return;
   const busyEnrich = enrichingLocal.has(c.id) || (S.enriching || []).includes(c.id);
   const people = c.team.map(m => ({ m, p: S.people.find(x => x.name.toLowerCase() === m.name.toLowerCase()) }));
+  const contact = contactFor(c);
   $('layer').innerHTML = `<div class="scrim" data-scrim="1"><aside class="drawer" role="dialog" aria-label="${esc(c.name)}">
     <div class="drawer-h"><div style="display:flex;gap:12px;align-items:center;min-width:0">${av(c.name)}<div style="min-width:0"><h3>${esc(c.name)}</h3><div class="small mono">${esc(bareDomain(c.website) || 'no website')} · ${esc(c.id)}</div></div></div>
       <div style="display:flex;gap:6px;align-items:center">${drawerEdit ? '' : `<button class="btn sm" data-act="enrich" ${busyEnrich ? 'disabled' : ''} title="Look it up in Specter and fill what's blank">${busyEnrich ? 'Enriching…' : '✦ Enrich'}</button><button class="btn sm" data-act="edit">Edit</button>`}<button class="btn ghost sm" data-close="1" aria-label="Close">✕</button></div></div>
@@ -463,10 +476,12 @@ function renderDrawer() {
       </dl>`}
       <dl class="fields">
         <dt>First seen</dt><dd>${fmt(c.first_seen)} · last touch ${fmt(c.last_touch)}</dd>
-        <dt>Reach out on</dt><dd class="reach"><input type="date" class="in" id="reachIn" value="${esc(c.reach_out_on || '')}">
+        <dt>Reach out on</dt><dd class="reach">${contact
+          ? `${dateCtl('reachIn', contact.next || c.reach_out_on, 'data-reach')}<span class="small">on <button class="btn sm ghost" style="padding:0 2px" data-gotoperson="${esc(contact.id)}">${esc(contact.name)}</button>'s outreach</span>`
+          : `<input type="date" class="in" id="reachIn" value="${esc(c.reach_out_on || '')}">
           ${[['2w', 14], ['1m', 30], ['3m', 91], ['6m', 182]].map(([l, n]) => `<button class="btn sm ghost" data-reach="${addDays(T(), n)}" title="${fmt(addDays(T(), n))}">${l}</button>`).join('')}
           ${c.reach_out_on ? '<button class="btn sm ghost" data-reach="">Clear</button>' : ''}
-          ${c.status === 'reached-out' ? '' : reachPill(c)}</dd>
+          ${c.status === 'reached-out' ? '' : reachPill(c)}`}</dd>
         <dt>Deal sheet</dt><dd>${c.deal_sheet === 'sent' ? 'Sent' : `<label class="check"><input type="checkbox" id="sheetBox" ${c.deal_sheet === 'yes' ? 'checked' : ''}> Queue for the next sheet</label>`}</dd>
       </dl>
       <div><p class="label">Team</p>${people.length ? people.map(({ m, p }, i) => `<div class="prow" style="padding:6px 0;border:0;cursor:default">${av(m.name)}<div class="who"><div class="n">${esc(m.name)}</div><div class="c">${esc(m.role)}</div></div>${p ? `<button class="btn sm" data-gotoperson="${esc(p.id)}">Open</button>` : `<button class="btn sm primary" data-outreach="${i}">Start outreach</button>`}</div>`).join('') : `<div class="actions"><span class="small">No team listed.</span><button class="btn sm" data-addfounder="1">Add founder</button></div>`}</div>
@@ -504,7 +519,8 @@ function openQuickAdd(mode = 'company', pre = {}) {
       <label class="f">LinkedIn URL or email<input id="p-contact" placeholder="linkedin.com/in/… or name@firm.com"></label></div>
       <div class="f2"><label class="f">Category<select id="p-cat">${Object.entries(CATS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
       <label class="f">Follow up every<select id="p-d">${[3, 5, 7, 10, 14, 21, 30, 60].map(n => `<option ${n === 7 ? 'selected' : ''} value="${n}">${n} days</option>`).join('')}</select></label></div>
-      <label class="f">What you sent (leave blank if you haven't reached out yet)<input id="p-note" placeholder="e.g. Cold intro re: their eval tooling launch"></label>
+      <div class="f2"><label class="f">What you sent (leave blank if you haven't reached out yet)<input id="p-note" placeholder="e.g. Cold intro re: their eval tooling launch"></label>
+      <label class="f">Reach out on (if not sent yet)<input type="date" id="p-next" min="${T()}" placeholder="Today"></label></div>
       <label class="check"><input type="checkbox" id="p-met"> I've met them (creates a People page)</label>
     </div>
     <div class="modal-f"><span class="small" id="p-where">Not met: tracked on their company's Inbound note, or a "Name (Stealth)" note.</span><div class="actions"><button type="button" class="btn ghost" data-close="1">Cancel</button><button class="btn primary">Save</button></div></div>`;
@@ -560,10 +576,10 @@ async function submitQuickAdd() {
   } else if (qa.mode === 'person') {
     if (!v('p-name')) return toast('Add their name', true);
     const contact = v('p-contact'), isEmail = /@/.test(contact) && !/linkedin\.com/i.test(contact);
-    const r = await call('addPerson', { name: v('p-name'), company: v('p-co'), role: v('p-role'), linkedin: isEmail ? '' : (contact ? (/^https?:/.test(contact) ? contact : 'https://' + contact) : ''), email: isEmail ? contact : '', category: v('p-cat'), channel: isEmail ? 'email' : 'linkedin', cadence: Number(v('p-d')), note: v('p-note'), met: !!$('p-met')?.checked });
+    const r = await call('addPerson', { name: v('p-name'), company: v('p-co'), role: v('p-role'), linkedin: isEmail ? '' : (contact ? (/^https?:/.test(contact) ? contact : 'https://' + contact) : ''), email: isEmail ? contact : '', category: v('p-cat'), channel: isEmail ? 'email' : 'linkedin', cadence: Number(v('p-d')), note: v('p-note'), next: v('p-note') ? '' : v('p-next'), met: !!$('p-met')?.checked });
     closeLayer(); await refresh();
     fSel = r.id; const p = byId(r.id); fTab = pState(p) === 'wait' ? 'wait' : 'move'; go('follow');
-    toast(v('p-note') ? `Logged. Next nudge ${fmt(p.next)}` : `${p.name} added. Reach out when ready.`);
+    toast(v('p-note') ? `Logged. Next nudge ${fmt(p.next)}` : p.next > T() ? `${p.name} added. Reach out on ${fmt(p.next)}.` : `${p.name} added. Reach out when ready.`);
   } else {
     const id = v('r-id');
     if (!id) return toast('Pick who replied', true);
@@ -586,7 +602,7 @@ function openChromeHelp() {
         <li>Click <b>Load unpacked</b> and choose this folder: <span class="code">${esc(INIT.extensionDir)}</span> <button class="btn sm" data-act="reveal-ext">Show in Finder</button></li>
         <li>Click the puzzle-piece icon in Chrome's toolbar and pin <b>Brain Desk</b>.</li>
       </ol>
-      <p class="small" style="margin:0"><b>On a LinkedIn profile</b>, the button confirms a draft you sent ("Mark as sent"), logs a message you wrote on LinkedIn, or logs their reply. <b>On a company website</b>, it adds the company to Inbound or adds a touch if it's already there.</p>
+      <p class="small" style="margin:0"><b>On a LinkedIn profile</b>, the button logs a draft you sent ("Log as sent"), logs a message you wrote on LinkedIn, or logs their reply. <b>On a company website</b>, it adds the company to Inbound or adds a touch if it's already there.</p>
     </div></div></div>`;
 }
 
@@ -607,8 +623,15 @@ function runSearch() {
 function selectPerson(id) {
   fSel = id; ui = { mode: null, text: '', instructions: '', err: '' };
   const p = byId(id);
-  if (view !== 'follow') { fTab = ['drafted', 'owe', 'due'].includes(pState(p)) ? 'move' : pState(p) === 'wait' ? 'wait' : 'all'; go('follow'); }
+  if (view !== 'follow') { fTab = ['drafted', 'owe', 'due'].includes(pState(p)) ? 'move' : ['wait', 'scheduled'].includes(pState(p)) ? 'wait' : 'all'; go('follow'); }
   else render();
+}
+
+async function setNext(p, date) {
+  if (!date) return;
+  const held = !!draftOf(p) && date > T();
+  await call('setNext', p.id, date); await refresh();
+  toast(held ? `Draft held until ${fmt(date)}` : `Reach out to ${p.name} on ${fmt(date)}`);
 }
 
 async function onViewClick(e) {
@@ -624,9 +647,9 @@ async function onViewClick(e) {
   const u = t.closest('[data-url]'); if (u) return api.open(u.dataset.url);
   const co = t.closest('[data-company]'); if (co) { openDrawer = co.dataset.company; return renderDrawer(); }
   const pr = t.closest('[data-person]'); if (pr) return selectPerson(pr.dataset.person);
-  const sn = t.closest('[data-snooze]');
+  const nx = t.closest('[data-next]');
   const p = fSel && byId(fSel);
-  if (sn && p) { const r = await call('snooze', p.id, Number(sn.dataset.snooze)); ui.mode = null; await refresh(); return toast(`Next follow-up ${fmt(r.next)}`); }
+  if (nx && p) return setNext(p, nx.dataset.next);
   const cb = t.closest('[data-channel]');
   if (cb && p && ui.mode === 'compose') { ui.text = ($('draftBox')?.value || ''); ui.instructions = ($('instr')?.value || '').trim(); ui.channel = cb.dataset.channel; return render(); }
   const a = t.closest('[data-act]'); if (!a) return;
@@ -639,7 +662,6 @@ async function onViewClick(e) {
   switch (act) {
     case 'compose': ui = { mode: 'compose', text: '', instructions: '', err: '', channel: null }; render(); $('instr')?.focus(); break;
     case 'cancel': ui = { mode: null, text: '', instructions: '', err: '' }; render(); break;
-    case 'snooze': ui.mode = 'snooze'; render(); break;
     case 'claude': {
       ui.instructions = ($('instr')?.value || '').trim(); ui.text = text(); ui.mode = 'thinking'; ui.err = ''; render();
       try { const r = await api.act('draft', p.id, { instructions: ui.instructions, channel: ui.channel || p.channel || 'linkedin' }); ui.text = r.text; }
@@ -649,23 +671,22 @@ async function onViewClick(e) {
     }
     case 'send': {
       const body = text(); if (!body) return toast('Write or draft the message first', true);
-      const cad = Number($('cad').value);
       await api.copy(body);
       const ch = ui.channel || p.channel || 'linkedin';
-      await call('saveDraft', p.id, { text: body, cadence: cad, channel: ch });
+      await call('saveDraft', p.id, { text: body, channel: ch });
       api.open(openUrlFor(p, body, ch));
       ui = { mode: null, text: '', instructions: '', err: '' }; await refresh();
-      toast(ch === 'email' ? 'Opened in your email app. Mark it sent once it goes out.' : 'Copied. Paste it in LinkedIn and send, then click the Chrome button to confirm.');
+      toast(ch === 'email' ? 'Opened in your email app. Log it as sent once it goes out.' : 'Copied. Paste it in LinkedIn and send, then click the Chrome button to confirm.');
       break;
     }
     case 'sent-now': {
       const body = text(); if (!body) return toast('Write a line about what you sent', true);
-      const r = await call('logSent', p.id, { text: body, cadence: Number($('cad').value), channel: ui.channel || p.channel || 'linkedin' });
+      const r = await call('logSent', p.id, { text: body, channel: ui.channel || p.channel || 'linkedin' });
       ui = { mode: null, text: '', instructions: '', err: '' }; await refresh(); toast(`Logged. Next nudge ${fmt(r.next)}`);
       break;
     }
     case 'reopen': { const body = ($('pendingBox')?.value || '').trim(); await api.copy(body); if (body !== draftOf(p).text) await call('saveDraft', p.id, { text: body, cadence: draftOf(p).cadence, channel: draftOf(p).channel }); api.open(openUrlFor(p, body, draftOf(p).channel)); toast('Copied again'); break; }
-    case 'mark-sent': { const body = ($('pendingBox')?.value || '').trim(); const r = await call('logSent', p.id, { text: body, channel: draftOf(p).channel }); await refresh(); toast(`Logged as sent. Next nudge ${fmt(r.next)}`); break; }
+    case 'mark-sent': { const body = ($('pendingBox')?.value || '').trim(); const r = await call('logSent', p.id, { text: body, cadence: Number($('cad').value), channel: draftOf(p).channel }); await refresh(); toast(`Logged as sent. Next nudge ${fmt(r.next)}`); break; }
     case 'discard': await call('discardDraft', p.id); await refresh(); toast('Draft discarded'); break;
     case 'close': await call('closeOut', p.id); await refresh(); toast(`${p.name} closed out`); break;
     case 'meet': {
@@ -673,7 +694,7 @@ async function onViewClick(e) {
       toast(`${p.name} now has a People page`); break;
     }
     case 'setup': {
-      await call('setupOutreach', p.id, { category: $('su-cat').value, channel: $('su-ch').value, cadence: Number($('su-cad').value) });
+      await call('setupOutreach', p.id, { category: $('su-cat').value, channel: $('su-ch').value });
       await refresh(); toast(`Tracking ${p.name}`); break;
     }
   }
@@ -740,6 +761,7 @@ function wire() {
   $('extHelp').onclick = openChromeHelp;
   $('loginItem').onchange = async e => { e.target.checked = await api.loginItem(e.target.checked); };
   $('view').addEventListener('click', e => { onViewClick(e).catch(() => {}); });
+  $('view').addEventListener('change', e => { if (e.target.id === 'nextIn' && fSel && byId(fSel)) setNext(byId(fSel), e.target.value).catch(() => {}); });
   $('view').addEventListener('input', e => {
     if (e.target.id === 'draftBox') ui.text = e.target.value;
     if (e.target.id === 'instr') ui.instructions = e.target.value;
