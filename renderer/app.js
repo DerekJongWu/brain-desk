@@ -105,13 +105,14 @@ function setGit(st) {
 function go(v) {
   view = v; ui = { mode: null, text: '', instructions: '', err: '' };
   document.querySelectorAll('#nav button').forEach(b => b.setAttribute('aria-current', b.dataset.view === v ? 'page' : 'false'));
-  $('viewTitle').textContent = { today: 'Today', follow: 'Follow-ups', inbound: 'Inbound', sheet: 'Deal sheet', people: 'People' }[v];
+  $('viewTitle').textContent = { today: 'Today', tasks: 'Tasks', projects: 'Projects', follow: 'Follow-ups', inbound: 'Inbound', sheet: 'Deal sheet', people: 'People' }[v];
   render();
   $('view').scrollTop = 0;
 }
 function setBadges() {
   const move = S.people.filter(p => ['drafted', 'owe', 'due'].includes(pState(p))).length;
-  $('b-today').textContent = (move + S.inbound.filter(reachDue).length) || '';
+  $('b-today').textContent = (move + S.inbound.filter(reachDue).length + tasksDueCount()) || '';
+  $('b-tasks').textContent = inbox().length || '';
   $('b-follow').textContent = S.people.filter(p => ['drafted', 'owe', 'due', 'wait', 'scheduled'].includes(pState(p))).length || '';
   $('b-inbound').textContent = S.inbound.filter(c => c.status === 'new').length || '';
   $('b-people').textContent = S.people.filter(p => !p.unmet).length;
@@ -122,11 +123,13 @@ function render() {
   setBadges();
   const scroll = $('view').scrollTop;
   const listScroll = document.querySelector('.split > .card')?.scrollTop;
-  $('view').innerHTML = ({ today: vToday, follow: vFollow, inbound: vInbound, sheet: vSheet, people: vPeople })[view]();
+  $('view').innerHTML = ({ today: vToday, tasks: vTasks, projects: vProjects, follow: vFollow, inbound: vInbound, sheet: vSheet, people: vPeople })[view]();
   $('view').scrollTop = scroll;
   if (listScroll !== undefined && document.querySelector('.split > .card')) document.querySelector('.split > .card').scrollTop = listScroll;
   if (view === 'inbound') wireBoard();
+  afterTaskRender();
   if (openDrawer) renderDrawer();
+  if (openTask) renderTaskDrawer();
 }
 
 // ---------- rows ----------
@@ -156,6 +159,9 @@ function vToday() {
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const bits = [];
+  const tInbox = inbox().length, tDue = tasksDueCount() - tInbox;
+  if (tDue) bits.push(`${tDue} task${tDue === 1 ? '' : 's'} due or to check on`);
+  if (tInbox) bits.push(`${tInbox} in your task Inbox`);
   if (due.length) bits.push(`${due.length} follow-up${due.length === 1 ? '' : 's'} due`);
   if (owe.length) bits.push(`${owe.length} waiting on your reply`);
   if (drafted.length) bits.push(`${drafted.length} drafted but not sent`);
@@ -170,9 +176,12 @@ function vToday() {
     ${stat(raising.length, 'Raising now', 'var(--pursue)', 'inbound')}
   </div>
   <div class="cols">
+    <div style="display:grid;gap:18px;min-width:0">
+    ${todayTasksCard()}
     <div class="card">
       <div class="card-h"><h2>Your move</h2><span class="sub">drafts, replies owed, follow-ups due</span></div>
       <ul class="rowlist">${[...drafted, ...owe, ...due].map(p => prow(p)).join('') || '<li class="empty">Nothing due. Add someone with Quick add (N) to start tracking.</li>'}</ul>
+    </div>
     </div>
     <div style="display:grid;gap:18px;min-width:0">
       ${reachNow.length || reachSoon.length ? `<div class="card">
@@ -491,13 +500,13 @@ function renderDrawer() {
       <div class="actions"><button class="btn" data-note="${esc(c.id)}">Open in Obsidian</button>${c.website ? `<button class="btn ghost" data-url="${esc(c.website)}">Website</button>` : ''}</div>
     </div></aside></div>`;
 }
-function closeLayer() { $('layer').innerHTML = ''; openDrawer = null; drawerEdit = false; }
+function closeLayer() { $('layer').innerHTML = ''; openDrawer = null; drawerEdit = false; openTask = null; taskDirty = false; triage = null; }
 
 // ---------- quick add ----------
 let qa = { mode: 'company' };
 function openQuickAdd(mode = 'company', pre = {}) {
   qa = { mode, pre };
-  openDrawer = null;
+  openDrawer = null; openTask = null;
   const company = `
     <div class="modal-b">
       <div class="f2"><label class="f">Company<input id="q-name" required value="${esc(pre.name || '')}" placeholder="e.g. Corvid Systems"></label>
@@ -533,9 +542,10 @@ function openQuickAdd(mode = 'company', pre = {}) {
     </div>
     <div class="modal-f"><span class="small">Clears their follow-up date and puts them under "your move".</span><div class="actions"><button type="button" class="btn ghost" data-close="1">Cancel</button><button class="btn primary">Log reply</button></div></div>`;
   $('layer').innerHTML = `<div class="scrim center" data-scrim="1"><div class="modal" role="dialog" aria-label="Quick add">
-    <div class="modal-h"><h3>Quick add</h3><div class="seg">${[['company', 'Inbound company'], ['person', 'Person'], ['reply', 'Log a reply']].map(([k, l]) => `<button type="button" data-qmode="${k}" aria-pressed="${mode === k}">${l}</button>`).join('')}</div></div>
-    <form id="qaForm">${{ company, person, reply }[mode]}</form></div></div>`;
+    <div class="modal-h"><h3>Quick add</h3><div class="seg">${[['task', 'Task'], ['company', 'Inbound company'], ['person', 'Person'], ['reply', 'Log a reply']].map(([k, l]) => `<button type="button" data-qmode="${k}" aria-pressed="${mode === k}">${l}</button>`).join('')}</div></div>
+    <form id="qaForm">${mode === 'task' ? taskAddBody(pre) : { company, person, reply }[mode]}</form></div></div>`;
   const first = document.querySelector('#qaForm input:not([type=hidden])'); if (first) first.focus();
+  if (mode === 'task') wireTaskAdd();
   if (mode === 'company') {
     const chk = () => {
       const name = $('q-name').value, web = $('q-web').value, m = companyMatch(name, web);
@@ -567,6 +577,7 @@ function openQuickAdd(mode = 'company', pre = {}) {
 }
 async function submitQuickAdd() {
   const v = id => ($(id)?.value || '').trim();
+  if (qa.mode === 'task') return submitTaskAdd();
   if (qa.mode === 'company') {
     if (!v('q-name')) return toast('Add the company name', true);
     const r = await call('addInbound', { name: v('q-name'), website: v('q-web'), referred_by: v('q-ref'), how: v('q-how'), note: v('q-note'), raise: v('q-raise'), deck_link: v('q-deck') });
@@ -611,6 +622,7 @@ function runSearch() {
   const q = $('search').value.trim().toLowerCase(), r = $('results');
   if (!q) { r.hidden = true; return; }
   const hits = [
+    ...S.tasks.filter(t => t.status !== 'done' && [t.title, t.project, t.waiting_on].join(' ').toLowerCase().includes(q)).slice(0, 5).map(t => `<button data-stask="${esc(t.id)}"><span>${esc(t.title)}<span class="small"> · Task${t.project ? ' · ' + esc(t.project) : ''}</span></span>${taskPill(t)}</button>`),
     ...S.people.filter(p => [p.name, p.company].join(' ').toLowerCase().includes(q)).slice(0, 6).map(p => `<button data-sp="${esc(p.id)}"><span>${esc(p.name)}<span class="small"> · ${esc(p.company || 'Person')}</span></span>${pPill(p)}</button>`),
     ...S.inbound.filter(c => [c.name, c.website, c.description, ...c.aliases].join(' ').toLowerCase().includes(q)).slice(0, 6).map(c => `<button data-sc="${esc(c.id)}"><span>${esc(c.name)}<span class="small"> · Inbound</span></span>${statusPill(c.status)}</button>`),
     ...S.companies.filter(c => [c.name, c.website, ...c.aliases].join(' ').toLowerCase().includes(q)).slice(0, 4).map(c => `<button data-snote="${esc(c.id)}"><span>${esc(c.name)}<span class="small"> · Companies (opens Obsidian)</span></span><span class="pill grey">${esc(c.status || 'company')}</span></button>`),
@@ -772,6 +784,7 @@ function wire() {
     if (e.key === 'Enter' && e.target.matches('.prow, .ic')) e.target.click();
     if (e.key === 'Enter' && e.target.id === 'instr') { e.preventDefault(); document.querySelector('[data-act="claude"]')?.click(); }
   });
+  wireTasks();
   $('layer').addEventListener('click', e => { onLayerClick(e).catch(() => {}); });
   $('layer').addEventListener('change', async e => {
     if (e.target.id === 'reachIn' && openDrawer) { await setReach(openDrawer, e.target.value); return; }
@@ -783,7 +796,8 @@ function wire() {
   $('results').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     $('results').hidden = true; $('search').value = '';
-    if (b.dataset.sp) selectPerson(b.dataset.sp);
+    if (b.dataset.stask) openTaskDrawer(b.dataset.stask);
+    else if (b.dataset.sp) selectPerson(b.dataset.sp);
     else if (b.dataset.sc) { openDrawer = b.dataset.sc; renderDrawer(); }
     else if (b.dataset.snote) api.openNote(b.dataset.snote);
   });
@@ -795,6 +809,7 @@ function wire() {
     if (e.key === 'Escape' && $('layer').innerHTML) closeLayer();
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('search').focus(); }
     if (!typing && !$('layer').innerHTML && (e.key === 'n' || e.key === 'N') && !e.metaKey) { e.preventDefault(); openQuickAdd('company'); }
+    if (!typing && !$('layer').innerHTML && (e.key === 't' || e.key === 'T') && !e.metaKey && !e.ctrlKey) { e.preventDefault(); openQuickAdd('task'); }
   });
   api.onChanged(() => { if (!document.activeElement || !/TEXTAREA|INPUT/.test(document.activeElement.tagName) || ui.mode === null) refresh(); });
   api.onGit(setGit);

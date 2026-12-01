@@ -15,6 +15,8 @@
     <nav class="nav" id="nav">
       <div class="nav-label">Work</div>
       <button data-view="today"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>Today<span class="badge hot" id="b-today"></span></button>
+      <button data-view="tasks"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M5.5 8.2l1.8 1.8 3.4-3.8"/></svg>Tasks<span class="badge" id="b-tasks"></span></button>
+      <button data-view="projects"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1v6c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z"/></svg>Projects</button>
       <button data-view="follow"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 4.5h11M2.5 8h7M2.5 11.5h9"/></svg>Follow-ups<span class="badge" id="b-follow"></span></button>
       <button data-view="inbound"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 9.5l1.8-5.2c.2-.5.6-.8 1.1-.8h6.2c.5 0 .9.3 1.1.8L14 9.5v2.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V9.5h3.5l1 1.5h3l1-1.5H14"/></svg>Inbound<span class="badge" id="b-inbound"></span></button>
       <button data-view="sheet"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="2" width="10" height="12" rx="1.5"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/></svg>Deal sheet<span class="badge" id="b-sheet"></span></button>
@@ -32,7 +34,7 @@
       <h1 id="viewTitle">Today</h1>
       <div class="search">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg>
-        <input id="search" placeholder="Search people and companies   ⌘K" autocomplete="off">
+        <input id="search" placeholder="Search tasks, people and companies   ⌘K" autocomplete="off">
         <div class="results" id="results" hidden></div>
       </div>
     </div>
@@ -52,6 +54,7 @@
 
 <div id="layer"></div>
 <div class="toast" id="toast" hidden></div>
+<script src="tasks.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
