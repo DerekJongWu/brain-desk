@@ -17,6 +17,22 @@ On first launch, connect your vault (`~/Desktop/canaan-brain`). Tick
 **Open at login** in the sidebar to keep it running. Closing the window keeps
 the app running in the dock, so the Chrome button keeps working. Quit with ⌘Q.
 
+## Install as a Mac app
+
+```bash
+npm run install-app   # builds dist/ and copies "Brain Desk.app" into /Applications
+```
+
+Re-run it after pulling changes; the app bundles its own copy of the code. Only
+one copy runs at a time (the app or `npm start`), and both share the same
+settings. After switching to the installed app, re-tick **Open at login** so
+login launches the app instead of the dev copy.
+
+**Icon.** Edit `build/icon.svg` (a 1024px canvas with an 824px rounded tile), run
+`npm run icon` to render `build/icon.png`, then `npm run install-app`. You can
+also drop any 1024×1024 PNG with transparent corners straight into
+`build/icon.png`. If the Dock keeps the old icon, run `killall Dock`.
+
 ## What it does
 
 - **Today**: follow-ups due, people waiting on your reply, drafts you haven't

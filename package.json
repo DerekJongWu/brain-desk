@@ -6,12 +6,49 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/run.js && node test/server.js"
+    "test": "node test/run.js && node test/server.js",
+    "icon": "electron build/render-icon.js",
+    "app": "electron-builder --mac --dir && codesign --force --deep --sign - \"dist/mac-arm64/Brain Desk.app\"",
+    "install-app": "npm run app && rm -rf \"/Applications/Brain Desk.app\" && ditto \"dist/mac-arm64/Brain Desk.app\" \"/Applications/Brain Desk.app\" && echo Installed to /Applications"
   },
   "dependencies": {
     "js-yaml": "^4.1.0"
   },
   "devDependencies": {
-    "electron": "^45.4.1"
+    "electron": "^45.4.1",
+    "electron-builder": "^26.0.12"
+  },
+  "productName": "Brain Desk",
+  "build": {
+    "appId": "com.canaan.braindesk",
+    "productName": "Brain Desk",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**",
+      "renderer/**",
+      "extension/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "extension/**"
+    ],
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "identity": null
+    }
   }
 }
