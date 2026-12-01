@@ -22,7 +22,7 @@ const STATUS_LABEL = { new: 'New', pursuing: 'Pursuing', 'reached-out': 'Reached
 // ---------- state ----------
 let S = null, INIT = null;
 let view = 'today', fSel = null, fTab = 'move', peopleCat = 'all', peopleQ = '', boardQ = '';
-let ui = { mode: null, text: '', instructions: '', err: '' };
+let ui = { mode: null, text: '', instructions: '', err: '', channel: null }; // channel: this message's LinkedIn/email pick (null = their usual)
 let openDrawer = null;
 let sheetQ = '', sheetPick = false;
 let drawerEdit = false;
@@ -217,15 +217,15 @@ function vFollow() {
   </div>`;
 }
 
-function openUrlFor(p, text) {
-  if ((p.channel || 'linkedin') === 'email') return `mailto:${encodeURIComponent(p.email || '')}?body=${encodeURIComponent(text || '')}`;
+function openUrlFor(p, text, ch = p.channel || 'linkedin') {
+  if (ch === 'email') return `mailto:${encodeURIComponent(p.email || '')}?body=${encodeURIComponent(text || '')}`;
   if (p.linkedin) return p.linkedin;
   return `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent([p.name, p.company].filter(Boolean).join(' '))}`;
 }
 
 function detail(p) {
   const s = pState(p), ib = linkedInbound(p), d = draftOf(p);
-  const ch = p.channel || 'linkedin', isLi = ch === 'linkedin';
+  const ch = (ui.mode === 'compose' || ui.mode === 'thinking' ? ui.channel : null) || (d && d.channel) || p.channel || 'linkedin', isLi = ch === 'linkedin';
   const kindWord = s === 'owe' ? 'reply' : p.lastOut ? 'follow-up' : 'first message';
   const cadOpts = sel => [3, 5, 7, 10, 14, 21, 30, 60].map(n => `<option value="${n}" ${n === sel ? 'selected' : ''}>${n} days</option>`).join('');
   let work = '';
@@ -234,7 +234,7 @@ function detail(p) {
     work = `<div class="composer"><div class="thinking"><span class="spinner"></span>Claude is reading ${esc(p.name)}'s page${ib ? ' and ' + esc(ib.name) + "'s note" : ''} and drafting in your voice…</div></div>`;
   } else if (ui.mode === 'compose') {
     work = `<div class="composer">
-      <div class="composer-h"><b>${kindWord[0].toUpperCase() + kindWord.slice(1)} · ${isLi ? 'LinkedIn' : 'email'}</b><span class="small">${isLi ? 'You paste and send it, then confirm with the Chrome button' : 'Opens your email app with this text'}</span></div>
+      <div class="composer-h"><b>${kindWord[0].toUpperCase() + kindWord.slice(1)}</b><div class="seg" role="group" aria-label="Channel">${[['linkedin', 'LinkedIn'], ['email', 'Email']].map(([k, l]) => `<button data-channel="${k}" aria-pressed="${ch === k}">${l}</button>`).join('')}</div><span class="small">${isLi ? 'You paste and send it, then confirm with the Chrome button' : 'Opens your email app with this text'}</span></div>
       <div class="ask"><input class="in" id="instr" placeholder="Anything to mention? (optional) e.g. congrats on the raise, suggest coffee next week" value="${esc(ui.instructions)}"><button class="btn primary sm" data-act="claude">${ui.text ? 'Redraft' : 'Draft with Claude'}</button></div>
       ${ui.err ? `<div class="ask err">${esc(ui.err)}</div>` : ''}
       <textarea id="draftBox" placeholder="Write it here, or have Claude draft it.">${esc(ui.text)}</textarea>
@@ -489,7 +489,7 @@ function openQuickAdd(mode = 'company', pre = {}) {
       <label class="f">Website<input id="q-web" value="${esc(pre.website || '')}" placeholder="corvid.ai"></label></div>
       <div id="dupe"></div>
       <div class="f2"><label class="f">Referred by<input id="q-ref" placeholder="Firm - Person"></label>
-      <label class="f">How it came in<select id="q-how"><option>Email</option><option>Text</option><option>Intro</option><option>Event</option><option>Told to track</option><option>Outbound</option></select></label></div>
+      <label class="f">How it came in<select id="q-how"><option value="Email">Emailed to me</option><option value="Text">Texted to me</option><option>Intro</option><option value="Event">Met at an event</option><option>Told to track</option><option value="Outbound">Found it myself</option></select></label></div>
       <label class="f">Note<input id="q-note" placeholder="One line on the ask"></label>
       <div class="f2"><label class="f">Raise (optional)<input id="q-raise" placeholder="$3M seed"></label>
       <label class="f">Deck link (optional)<input id="q-deck" placeholder="docsend.com/…"></label></div>
@@ -627,6 +627,8 @@ async function onViewClick(e) {
   const sn = t.closest('[data-snooze]');
   const p = fSel && byId(fSel);
   if (sn && p) { const r = await call('snooze', p.id, Number(sn.dataset.snooze)); ui.mode = null; await refresh(); return toast(`Next follow-up ${fmt(r.next)}`); }
+  const cb = t.closest('[data-channel]');
+  if (cb && p && ui.mode === 'compose') { ui.text = ($('draftBox')?.value || ''); ui.instructions = ($('instr')?.value || '').trim(); ui.channel = cb.dataset.channel; return render(); }
   const a = t.closest('[data-act]'); if (!a) return;
   const act = a.dataset.act;
   if (act === 'qa-person') return openQuickAdd('person');
@@ -635,12 +637,12 @@ async function onViewClick(e) {
   if (!p) return;
   const text = () => ($('draftBox')?.value || '').trim();
   switch (act) {
-    case 'compose': ui = { mode: 'compose', text: '', instructions: '', err: '' }; render(); $('instr')?.focus(); break;
+    case 'compose': ui = { mode: 'compose', text: '', instructions: '', err: '', channel: null }; render(); $('instr')?.focus(); break;
     case 'cancel': ui = { mode: null, text: '', instructions: '', err: '' }; render(); break;
     case 'snooze': ui.mode = 'snooze'; render(); break;
     case 'claude': {
       ui.instructions = ($('instr')?.value || '').trim(); ui.text = text(); ui.mode = 'thinking'; ui.err = ''; render();
-      try { const r = await api.act('draft', p.id, { instructions: ui.instructions }); ui.text = r.text; }
+      try { const r = await api.act('draft', p.id, { instructions: ui.instructions, channel: ui.channel || p.channel || 'linkedin' }); ui.text = r.text; }
       catch (err) { ui.err = errMsg(err); }
       if (fSel === p.id && ui.mode === 'thinking') { ui.mode = 'compose'; render(); }
       break;
@@ -649,20 +651,21 @@ async function onViewClick(e) {
       const body = text(); if (!body) return toast('Write or draft the message first', true);
       const cad = Number($('cad').value);
       await api.copy(body);
-      await call('saveDraft', p.id, { text: body, cadence: cad });
-      api.open(openUrlFor(p, body));
+      const ch = ui.channel || p.channel || 'linkedin';
+      await call('saveDraft', p.id, { text: body, cadence: cad, channel: ch });
+      api.open(openUrlFor(p, body, ch));
       ui = { mode: null, text: '', instructions: '', err: '' }; await refresh();
-      toast((p.channel || 'linkedin') === 'email' ? 'Opened in your email app. Mark it sent once it goes out.' : 'Copied. Paste it in LinkedIn and send, then click the Chrome button to confirm.');
+      toast(ch === 'email' ? 'Opened in your email app. Mark it sent once it goes out.' : 'Copied. Paste it in LinkedIn and send, then click the Chrome button to confirm.');
       break;
     }
     case 'sent-now': {
       const body = text(); if (!body) return toast('Write a line about what you sent', true);
-      const r = await call('logSent', p.id, { text: body, cadence: Number($('cad').value) });
+      const r = await call('logSent', p.id, { text: body, cadence: Number($('cad').value), channel: ui.channel || p.channel || 'linkedin' });
       ui = { mode: null, text: '', instructions: '', err: '' }; await refresh(); toast(`Logged. Next nudge ${fmt(r.next)}`);
       break;
     }
-    case 'reopen': { const body = ($('pendingBox')?.value || '').trim(); await api.copy(body); if (body !== draftOf(p).text) await call('saveDraft', p.id, { text: body, cadence: draftOf(p).cadence }); api.open(openUrlFor(p, body)); toast('Copied again'); break; }
-    case 'mark-sent': { const body = ($('pendingBox')?.value || '').trim(); const r = await call('logSent', p.id, { text: body }); await refresh(); toast(`Logged as sent. Next nudge ${fmt(r.next)}`); break; }
+    case 'reopen': { const body = ($('pendingBox')?.value || '').trim(); await api.copy(body); if (body !== draftOf(p).text) await call('saveDraft', p.id, { text: body, cadence: draftOf(p).cadence, channel: draftOf(p).channel }); api.open(openUrlFor(p, body, draftOf(p).channel)); toast('Copied again'); break; }
+    case 'mark-sent': { const body = ($('pendingBox')?.value || '').trim(); const r = await call('logSent', p.id, { text: body, channel: draftOf(p).channel }); await refresh(); toast(`Logged as sent. Next nudge ${fmt(r.next)}`); break; }
     case 'discard': await call('discardDraft', p.id); await refresh(); toast('Draft discarded'); break;
     case 'close': await call('closeOut', p.id); await refresh(); toast(`${p.name} closed out`); break;
     case 'meet': {

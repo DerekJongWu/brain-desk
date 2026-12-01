@@ -257,7 +257,8 @@ function newPersonView({ guess, company, companies = [] }, page, mode = 'reach')
 
 // ---------- companies: websites and LinkedIn company pages ----------
 const STATUS_OPTS = [['new', 'New (just track it)'], ['pursuing', 'Pursuing (want to reach out)']];
-const HOWS = ['Outbound', 'Email', 'Text', 'Intro', 'Event', 'Told to track'];
+// [value sent to the app, label]. Default is "Found it myself": using the button means you found the company.
+const HOWS = [['Outbound', 'Found it myself'], ['Email', 'Emailed to me'], ['Text', 'Texted to me'], ['Intro', 'Intro'], ['Event', 'Met at an event'], ['Told to track', 'Told to track']];
 const isoIn = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
 function reachField(val) {
   return `<label>Reach out on (optional)<div class="two-btn" style="grid-template-columns:1fr auto auto auto"><input type="date" id="reach" value="${esc(val || '')}">${[['1m', 30], ['3m', 91], ['6m', 182]].map(([l, n]) => `<button type="button" data-in="${isoIn(n)}">${l}</button>`).join('')}</div></label>`;
@@ -265,10 +266,10 @@ function reachField(val) {
 function wireReach() { main.querySelectorAll('[data-in]').forEach(b => { b.onclick = () => { $('reach').value = b.dataset.in; }; }); }
 const isLiCompany = page => /linkedin\.com\/company\//i.test(page.url);
 function inboundFields(withName, guess, page) {
-  const how = isLiCompany(page) ? 'Outbound' : 'Email';
+  const how = 'Outbound';
   return `${withName ? `<div class="two"><label>Company<input id="name" value="${esc(guess.name)}"></label><label>Website<input id="web" value="${esc((guess.website || '').replace(/^https?:\/\/(www\.)?/, '').split('/')[0])}" placeholder="acme.com"></label></div>` : ''}
     <div class="two"><label>Referred by<input id="ref" placeholder="Firm - Person, or blank"></label>
-    <label>How<select id="how">${HOWS.map(h => `<option ${h === how ? 'selected' : ''}>${h}</option>`).join('')}</select></label></div>
+    <label>How<select id="how">${HOWS.map(([h, l]) => `<option value="${h}" ${h === how ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
     <label>Note<input id="note" placeholder="One line: why it's interesting, or the ask"></label>
     ${withName ? '<label>Raise (optional)<input id="raise" placeholder="$3M seed"></label>' : ''}`;
 }

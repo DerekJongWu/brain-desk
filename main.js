@@ -10,6 +10,9 @@ const { GitQueue } = require('./lib/git');
 const { Vault } = require('./lib/vault');
 const server = require('./lib/server');
 
+// In the packaged app the extension is unpacked next to the archive so Chrome can load it.
+const EXTENSION_DIR = path.join(__dirname, 'extension').replace('app.asar', 'app.asar.unpacked');
+
 let win = null, actions = null, gitQueue = null, watcher = null, store = null;
 const configFile = () => path.join(app.getPath('userData'), 'config.json');
 const readConfig = () => { try { return JSON.parse(fs.readFileSync(configFile(), 'utf8')); } catch (_) { return {}; } };
@@ -76,7 +79,7 @@ ipcMain.handle('init', async () => {
     try { await connect(cfg.vaultPath); } catch (e) { return { connected: false, suggestion, error: e.message }; }
   }
   return { connected: !!actions, vaultPath: cfg.vaultPath || null, suggestion: fs.existsSync(suggestion) ? suggestion : null,
-    loginItem: app.getLoginItemSettings().openAtLogin, extensionDir: path.join(__dirname, 'extension'), port: server.PORT };
+    loginItem: app.getLoginItemSettings().openAtLogin, extensionDir: EXTENSION_DIR, port: server.PORT };
 });
 ipcMain.handle('connect', async (_e, p) => connect(p));
 ipcMain.handle('choose-vault', async () => {
@@ -98,11 +101,14 @@ ipcMain.handle('open-note', (_e, rel) => {
   const vaultName = path.basename(cfg.vaultPath);
   shell.openExternal(`obsidian://open?vault=${encodeURIComponent(vaultName)}&file=${encodeURIComponent(rel.replace(/\.md$/, ''))}`);
 });
-ipcMain.handle('reveal-extension', () => shell.openPath(path.join(__dirname, 'extension')));
+ipcMain.handle('reveal-extension', () => shell.openPath(EXTENSION_DIR));
 ipcMain.handle('login-item', (_e, on) => { app.setLoginItemSettings({ openAtLogin: !!on }); return app.getLoginItemSettings().openAtLogin; });
 ipcMain.handle('git-status', () => (gitQueue ? gitQueue.status : null));
 
 app.setName('Brain Desk');
+// One copy at a time (dev `npm start` or the installed app): both would share the vault, git queue and port.
+if (!process.env.BRAIN_DESK_SHOTS && !app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => { if (!win || win.isDestroyed()) createWindow(); else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
 // Test hooks: run against a scratch profile/vault and capture screenshots.
 if (process.env.BRAIN_DESK_USERDATA) app.setPath('userData', process.env.BRAIN_DESK_USERDATA);
 async function shotMode() {
@@ -122,6 +128,7 @@ async function shotMode() {
   });
 }
 app.whenReady().then(async () => {
+  if (!app.isPackaged && app.dock) { try { app.dock.setIcon(path.join(__dirname, 'build/icon.png')); } catch (_) {} }
   server.start(() => actions, { log: (...a) => console.error(...a) });
   if (process.env.BRAIN_DESK_SHOTS && process.env.BRAIN_DESK_VAULT) await connect(process.env.BRAIN_DESK_VAULT);
   createWindow();
